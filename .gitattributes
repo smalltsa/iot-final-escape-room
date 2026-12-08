@@ -1,0 +1,2 @@
+# keep files byte-exact: .cmd launcher uses CRLF, everything else LF
+* -text

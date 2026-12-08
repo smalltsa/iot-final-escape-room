@@ -1,0 +1,280 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>校區</title>
+<style>
+:root{--a:#4285f4;--b:#34a853;--c:#fb8c00;--me:#4285f4;--bg:#0e1424;--card:#18213a;--ink:#eef1f7;--dim:#93a0b8;--line:#2d3a5c;--ok:#3ddc84;--bad:#ff6b6b;--warn:#ffd54f}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent;user-select:none;-webkit-user-select:none}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font:16px/1.45 "Microsoft JhengHei","PingFang TC","Noto Sans TC",sans-serif}
+header{display:flex;align-items:center;gap:14px;padding:10px 16px;background:var(--me);color:#fff}
+header .who{font-size:24px;font-weight:800}
+header .rel{font-size:15px;opacity:.95}
+header .timer{margin-left:auto;font-size:26px;font-weight:800;font-variant-numeric:tabular-nums}
+.bar{padding:8px 16px;min-height:38px;font-size:16px}
+#msg{background:#1d2945}
+#hint{background:#4a3b00;color:var(--warn);display:none}
+main{display:grid;grid-template-columns:1fr;gap:12px;padding:12px}
+@media(min-width:760px){main{grid-template-columns:1fr 1fr}}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px 14px;position:relative;min-height:200px}
+.card h2{margin:0 0 4px;font-size:19px}
+.card .sub{color:var(--dim);font-size:14px;margin-bottom:10px}
+.lock{white-space:pre-line;position:absolute;inset:0;background:#121a2f;border-radius:10px;display:flex;align-items:center;justify-content:center;text-align:center;padding:16px;color:var(--dim);font-size:17px;z-index:2}
+button{font:inherit;color:var(--ink);background:#26324f;border:2px solid var(--line);border-radius:10px;padding:10px 14px;cursor:pointer;touch-action:manipulation}
+button:active{transform:scale(.97)}
+button.sel{border-color:var(--warn);background:#3a3420}
+button.primary{background:var(--me);border-color:var(--me);color:#fff;font-weight:700;width:100%;margin-top:10px;font-size:18px}
+button:disabled{opacity:.4}
+.chips{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
+.chip{display:flex;flex-direction:column;align-items:center;gap:2px;padding:8px 4px}
+.chip svg{width:52px;height:52px}
+.need{font-size:17px;margin:8px 0;padding:8px 10px;border:1px dashed var(--line);border-radius:8px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.cell{border:2px solid var(--line);border-radius:10px;padding:8px;text-align:center;position:relative;background:#121a2f}
+.cell .ic{font-size:40px;line-height:1.1}
+.cell .pos{font-size:13px;color:var(--dim)}
+.cell.beam{border-color:#fff59d;box-shadow:0 0 18px #fff59d}
+.cell.beam::after{content:"訊號";position:absolute;top:4px;right:6px;font-size:12px;background:#fff59d;color:#000;border-radius:4px;padding:0 4px}
+.targets{margin:8px 0;font-size:16px}
+.targets span{display:inline-block;padding:2px 8px;border-radius:6px;margin-right:4px;background:#121a2f}
+.targets span.done{background:var(--ok);color:#000}
+.targets span.now{outline:2px solid var(--warn)}
+.sw{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:6px}
+.sw .grp{display:flex;flex-direction:column;gap:6px}
+.sw .lab{color:var(--dim);font-size:14px}
+.sw .opts{display:flex;gap:6px}.sw .opts button{flex:1;font-size:18px}
+.log{font-size:20px;padding:10px;border-left:4px solid var(--warn);background:#121a2f;margin:6px 0 10px}
+.slots{display:flex;gap:6px;margin:6px 0}
+.slot{flex:1;height:58px;border:2px dashed var(--line);border-radius:8px;display:flex;align-items:center;justify-content:center;font-size:30px;position:relative}
+.slot small{position:absolute;top:2px;left:5px;font-size:12px;color:var(--dim)}
+.icons{display:flex;gap:6px}.icons button{flex:1;font-size:28px;padding:6px}
+.ans{margin-top:10px}
+.ok{color:var(--ok)}
+#overlay{position:fixed;inset:0;display:none;flex-direction:column;align-items:center;justify-content:center;background:rgba(10,14,26,.95);z-index:10;text-align:center;padding:20px}
+#overlay h1{font-size:44px;margin:0 0 10px}
+#overlay p{font-size:20px;color:var(--dim);margin:6px 0}
+#unlockBtn{display:none;width:min(70vw,420px);height:min(70vw,420px);border-radius:50%;font-size:56px;font-weight:900;background:var(--warn);color:#000;border:none;margin-top:16px}
+#unlockBtn.pressed{background:var(--ok)}
+#net{position:fixed;right:8px;bottom:6px;font-size:12px;color:var(--dim)}
+</style>
+</head>
+<body>
+<header>
+  <div class="who" id="who">校區</div>
+  <div class="rel" id="rel"></div>
+  <div class="timer" id="timer">--:--</div>
+</header>
+<div class="bar" id="msg">連線中…</div>
+<div class="bar" id="hint"></div>
+
+<main>
+  <section class="card" id="c1">
+    <h2>① 門禁晶片</h2>
+    <div class="sub" id="c1sub"></div>
+    <div class="need" id="need"></div>
+    <div class="chips" id="chips"></div>
+    <button class="primary" id="sendChip" disabled>送出</button>
+  </section>
+
+  <section class="card" id="c2">
+    <h2>② 我的線路圖</h2>
+    <div class="sub" id="c2sub"></div>
+    <div class="grid" id="map"></div>
+    <div class="targets" id="targets"></div>
+    <button class="primary" id="confirm">接通</button>
+    <div class="lock" id="c2lock"></div>
+  </section>
+
+  <section class="card" id="c3">
+    <h2 id="c3title">③ 開關</h2>
+    <div class="sub" id="c3sub"></div>
+    <div class="sw">
+      <div class="grp"><div class="lab">埠</div><div class="opts"><button data-port="0">左埠</button><button data-port="1">右埠</button></div></div>
+      <div class="grp"><div class="lab">電源</div><div class="opts"><button data-pw="0">上</button><button data-pw="1">下</button></div></div>
+    </div>
+    <button class="primary" id="signal">送出訊號</button>
+    <div class="lock" id="c3lock"></div>
+  </section>
+
+  <section class="card" id="c4">
+    <h2>④ 系統日誌</h2>
+    <div class="sub">只有你看得到這一句。念給另外兩人聽，一起排出四個圖示的順序（每個用一次）。</div>
+    <div class="log" id="log"></div>
+    <div class="sub">草稿區（點下面的圖示依序放進去）</div>
+    <div class="slots" id="slots"></div>
+    <div class="icons" id="draft"></div>
+    <button id="clearDraft" style="margin-top:6px">清空草稿</button>
+    <div class="ans"><b id="askText"></b><div class="icons" id="answer" style="margin-top:6px"></div></div>
+    <div class="lock" id="c4lock"></div>
+  </section>
+</main>
+
+<div id="overlay"><h1 id="ovTitle"></h1><p id="ovText"></p><button id="unlockBtn">解鎖</button><p id="ovSub"></p></div>
+<div id="net"></div>
+
+<script>
+// ---------------------------------------------------------------- 設定
+const Q = new URLSearchParams(location.search);
+const ROOM = (Q.get("room") || "A").toUpperCase();
+const SERVER = (Q.get("server") || location.origin).replace(/\/$/, "");
+const MAC = Q.get("id") || ("nycu_escape_" + ROOM);
+const $ = id => document.getElementById(id);
+let P, pw = null, registered = false;
+
+// ---------------------------------------------------------------- IoTtalk（同課程 csmapi：register / push / pull）
+async function register() {
+  const prof = {d_name: "Campus" + ROOM, dm_name: "Campus" + ROOM, u_name: "yb", is_sim: false,
+                df_list: ["Action-I", "Unlock-I", "View-O"]};
+  const r = await fetch(`${SERVER}/${MAC}`, {method: "POST", headers: {"Content-Type": "application/json"},
+                                            body: JSON.stringify({profile: prof})});
+  if (!r.ok) throw new Error("register " + r.status);
+  pw = (await r.json()).password; registered = true;
+}
+async function push(df, data) {
+  const r = await fetch(`${SERVER}/${MAC}/${df}`, {method: "PUT",
+    headers: {"Content-Type": "application/json", "password-key": pw}, body: JSON.stringify({data})});
+  if (r.status === 404) registered = false;
+}
+async function pull(df) {
+  const r = await fetch(`${SERVER}/${MAC}/${df}`, {headers: {"password-key": pw}, cache: "no-store"});
+  if (r.status === 404) { registered = false; return []; }
+  const o = await r.json(); return o.samples || [];
+}
+
+// ---------------------------------------------------------------- 狀態
+let V = null, lastTs = null, curR = 0, seq = 0, pending = null, lastSent = 0;
+let selChip = -1, port = -1, pwr = -1, draft = [], unlockW = -1;
+
+function sendAction(op, a = 0, b = 0) {
+  if (!V || pending || V.phase !== "play") return;
+  seq += 1; pending = {seq, data: [curR, seq, op, a, b]};
+  push("Action-I", pending.data); lastSent = Date.now(); render();
+}
+async function loop() {
+  try {
+    if (!registered) { await register(); lastTs = null; $("net").textContent = "IoTtalk 已註冊"; }
+    const s = await pull("View-O");
+    if (s.length && s[0][0] !== lastTs) {
+      lastTs = s[0][0];
+      const v = JSON.parse(s[0][1][0]);
+      if (v.r !== curR) {                    // 新的一局
+        curR = v.r; seq = v.ack; pending = null; selChip = -1; port = pwr = -1; draft = []; unlockW = -1;
+        if (curR) push("Unlock-I", [curR, 0, 0]);   // 讓解鎖 join 的輸入先就位
+      }
+      if (seq < v.ack) seq = v.ack;
+      if (pending && v.ack >= pending.seq) pending = null;
+      V = v; render();
+    }
+    if (pending && Date.now() - lastSent > 1000) { push("Action-I", pending.data); lastSent = Date.now(); }
+    if (V && V.phase === "unlock" && V.win.open && unlockW === V.win.w) push("Unlock-I", [curR, V.win.w, 1]);
+    $("net").textContent = "IoTtalk ✓";
+  } catch (e) { $("net").textContent = "IoTtalk 連線中… " + e.message; registered = false; }
+  setTimeout(loop, 150);
+}
+
+// ---------------------------------------------------------------- 畫面
+const ICON = n => P.icon_emoji[n] || n;
+function chipSVG(shape, pins) {
+  const pinLines = Array.from({length: pins}, (_, i) => {
+    const x = 26 + (i - (pins - 1) / 2) * 9; return `<line x1="${x}" y1="44" x2="${x}" y2="52" stroke="#ffd54f" stroke-width="3"/>`; }).join("");
+  const body = shape === "圓" ? `<circle cx="26" cy="24" r="17" fill="#8ab4f8"/>`
+             : shape === "方" ? `<rect x="9" y="7" width="34" height="34" rx="3" fill="#8ab4f8"/>`
+             : `<polygon points="26,5 45,41 7,41" fill="#8ab4f8"/>`;
+  return `<svg viewBox="0 0 52 54">${body}${pinLines}</svg>`;
+}
+function build() {
+  const col = {A: "var(--a)", B: "var(--b)", C: "var(--c)"}[ROOM];
+  document.documentElement.style.setProperty("--me", col);
+  const me = P.short[ROOM], down = P.short[P.helps[ROOM]], up = P.short[P.helped_by[ROOM]];
+  document.title = P.name[ROOM];
+  $("who").textContent = "我是 " + P.name[ROOM];
+  $("rel").innerHTML = `我幫 <b>${P.name[P.helps[ROOM]]}</b>｜<b>${P.name[P.helped_by[ROOM]]}</b> 幫我`;
+  $("c1sub").textContent = `出貨單：你只能送出「${P.ship_shape[ROOM]}形」晶片給${down}。他缺幾隻針腳？要問他。`;
+  $("need").innerHTML = `你的讀卡機需要：<b>${P.need_pins[ROOM]} 隻針腳</b>的晶片（要靠${up}送來）`;
+  $("chips").innerHTML = P.chips[ROOM].map(([s, n], i) =>
+    `<button class="chip" data-chip="${i}">${chipSVG(s, n)}<span>${s}形 ${n} 針</span></button>`).join("");
+  $("sendChip").textContent = `送往 ${P.name[P.helps[ROOM]]}`;
+  $("c2sub").textContent = `訊號由${up}的開關控制。告訴他目標在哪一格，訊號打中目標時按「接通」。`;
+  $("map").innerHTML = P.map_icons[ROOM].map((n, i) =>
+    `<div class="cell" data-cell="${i}"><div class="ic">${ICON(n)}</div><div>${n}</div><div class="pos">${P.cell_names[i]}</div></div>`).join("");
+  $("c3title").textContent = `③ ${down}的開關（你控制）`;
+  $("c3sub").textContent = `你看不到${down}的線路圖。照${down}說的切開關，再按送出。`;
+  $("log").textContent = "「" + P.logs[ROOM] + "」";
+  $("slots").innerHTML = [1, 2, 3, 4].map(i => `<div class="slot"><small>${i}</small><span></span></div>`).join("");
+  $("draft").innerHTML = P.order_icons.map((n, i) => `<button data-draft="${i}">${ICON(n)}</button>`).join("");
+  $("askText").textContent = `你要回答：第 ${P.ask_pos[ROOM]} 個是哪一個？`;
+  $("answer").innerHTML = P.order_icons.map((n, i) => `<button data-ans="${i}">${ICON(n)}<br><small style="font-size:13px">${n}</small></button>`).join("");
+
+  $("chips").onclick = e => { const b = e.target.closest("[data-chip]"); if (b) { selChip = +b.dataset.chip; render(); } };
+  $("sendChip").onclick = () => { if (selChip >= 0) sendAction(1, selChip); };
+  document.querySelectorAll("[data-port]").forEach(b => b.onclick = () => { port = +b.dataset.port; render(); });
+  document.querySelectorAll("[data-pw]").forEach(b => b.onclick = () => { pwr = +b.dataset.pw; render(); });
+  $("signal").onclick = () => { if (port >= 0 && pwr >= 0) sendAction(2, port, pwr); };
+  $("confirm").onclick = () => { if (V) sendAction(3, V.beam_id); };
+  $("draft").onclick = e => { const b = e.target.closest("[data-draft]"); if (b && draft.length < 4 && !draft.includes(+b.dataset.draft)) { draft.push(+b.dataset.draft); render(); } };
+  $("clearDraft").onclick = () => { draft = []; render(); };
+  $("answer").onclick = e => { const b = e.target.closest("[data-ans]"); if (b) sendAction(4, +b.dataset.ans); };
+  $("unlockBtn").onclick = () => { if (V && V.win.open) { unlockW = V.win.w; push("Unlock-I", [curR, V.win.w, 1]); render(); } };
+}
+function render() {
+  if (!V) return;
+  const down = P.short[P.helps[ROOM]], up = P.short[P.helped_by[ROOM]];
+  const m = Math.floor(V.left / 60), s = V.left % 60;
+  $("timer").textContent = V.phase === "lobby" ? "--:--" : `${m}:${String(s).padStart(2, "0")}`;
+  $("msg").textContent = pending ? "傳送中…" : (V.msg || "開始吧！先看看你缺什麼、能送什麼。");
+  $("hint").style.display = V.hint ? "block" : "none"; $("hint").textContent = "提示：" + V.hint;
+  const busy = !!pending;
+  // ① 晶片
+  document.querySelectorAll("[data-chip]").forEach(b => { b.classList.toggle("sel", +b.dataset.chip === selChip); b.disabled = V.chip_sent || busy; });
+  $("sendChip").disabled = V.chip_sent || selChip < 0 || busy;
+  $("sendChip").textContent = V.chip_sent ? `已送給${down} ✓` : `送往 ${P.name[P.helps[ROOM]]}`;
+  $("need").innerHTML = `你的讀卡機需要：<b>${P.need_pins[ROOM]} 隻針腳</b>的晶片` +
+    (V.chip_recv ? ` <span class="ok">已收到 ✓</span>` : `（要靠${up}送來）`);
+  // ② 我的線路圖
+  $("c2lock").style.display = V.chip_recv ? "none" : "flex";
+  $("c2lock").textContent = `還沒收到門禁晶片。\n跟${up}說你缺幾隻針腳的晶片。`;
+  document.querySelectorAll("[data-cell]").forEach(c => c.classList.toggle("beam", +c.dataset.cell === V.beam_cell));
+  const tg = P.targets[ROOM];
+  $("targets").innerHTML = "依序接通：" + tg.map((c, i) => {
+    const n = P.map_icons[ROOM][c]; const cls = i < V.st ? "done" : (i === V.st ? "now" : "");
+    return `<span class="${cls}">${i + 1}. ${ICON(n)} ${n}</span>`; }).join(" → ");
+  $("confirm").disabled = V.st >= 2 || V.beam_cell < 0 || busy;
+  $("confirm").textContent = V.st >= 2 ? "線路修好了 ✓" : "接通";
+  // ③ 下一個校區的開關
+  const canSig = V.can_signal;
+  $("c3lock").style.display = canSig ? "none" : "flex";
+  $("c3lock").textContent = V.down_st >= 2 ? `${down}的線路已經修好了 ✓` : `${down}還沒收到門禁晶片，線路圖還沒打開。\n先把晶片送給他。`;
+  document.querySelectorAll("[data-port]").forEach(b => b.classList.toggle("sel", +b.dataset.port === port));
+  document.querySelectorAll("[data-pw]").forEach(b => b.classList.toggle("sel", +b.dataset.pw === pwr));
+  $("signal").disabled = !canSig || port < 0 || pwr < 0 || busy;
+  // ④ 日誌
+  $("c4lock").style.display = V.log_open ? "none" : "flex";
+  $("c4lock").textContent = "線路圖的兩站都接通後，這裡會解鎖。";
+  document.querySelectorAll("#slots .slot span").forEach((sp, i) => sp.textContent = draft[i] !== undefined ? ICON(P.order_icons[draft[i]]) : "");
+  document.querySelectorAll("[data-ans]").forEach(b => b.disabled = V.ready || busy);
+  $("askText").innerHTML = V.ready ? `<span class="ok">答對了 ✓</span>` : `你要回答：第 ${P.ask_pos[ROOM]} 個是哪一個？`;
+  // 全螢幕狀態
+  const ov = $("overlay"), btn = $("unlockBtn");
+  btn.style.display = "none"; $("ovSub").textContent = "";
+  if (V.phase === "lobby" || !V.r) {
+    ov.style.display = "flex"; $("ovTitle").textContent = P.name[ROOM]; $("ovText").textContent = "等待主持人開始…";
+  } else if (V.phase === "unlock") {
+    ov.style.display = "flex"; $("ovTitle").textContent = "三校區同時解鎖！";
+    if (V.win.open) {
+      $("ovText").textContent = `一起喊「三、二、一」再按！（剩 ${V.win.left} 秒）`;
+      btn.style.display = "block"; btn.classList.toggle("pressed", unlockW === V.win.w);
+      btn.textContent = unlockW === V.win.w ? "已按 ✓" : "解鎖";
+      const miss = ["A", "B", "C"].filter((x, i) => V.win.missing >> i & 1).map(x => P.short[x]);
+      $("ovSub").textContent = miss.length ? "還沒按到：" + miss.join("、") : "";
+    } else { $("ovText").textContent = "沒有同時按到，準備再來一次…"; }
+  } else if (V.phase === "win") {
+    ov.style.display = "flex"; $("ovTitle").textContent = "逃脫成功！"; $("ovText").textContent = `用時 ${Math.floor(V.elapsed / 60)} 分 ${V.elapsed % 60} 秒`;
+  } else ov.style.display = "none";
+}
+
+fetch("puzzle.json", {cache: "no-store"}).then(r => r.json()).then(p => { P = p; build(); loop(); });
+</script>
+</body>
+</html>
