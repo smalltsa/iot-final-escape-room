@@ -58,6 +58,25 @@ button:disabled{opacity:.4}
 #unlockBtn{display:none;width:min(70vw,420px);height:min(70vw,420px);border-radius:50%;font-size:56px;font-weight:900;background:var(--warn);color:#000;border:none;margin-top:16px}
 #unlockBtn.pressed{background:var(--ok)}
 #net{position:fixed;right:8px;bottom:6px;font-size:12px;color:var(--dim)}
+/* 台下駭客的攻擊 */
+#atk{position:fixed;left:0;right:0;top:0;z-index:20;display:none;background:#b3261e;color:#fff;text-align:center;padding:10px 12px;box-shadow:0 4px 24px #000a}
+#atk b{font-size:26px;display:block}
+#atk .meter{display:flex;gap:6px;justify-content:center;margin-top:6px}
+#atk .meter i{width:34px;height:12px;border-radius:6px;background:#ffffff40}
+#atk .meter i.on{background:#fff}
+#atk button{margin-top:8px;background:#fff2;border-color:#fff6;color:#fff;font-size:14px;padding:6px 10px}
+body.flip main{transform:rotate(180deg)}   /* 只翻解謎區，上方的校區名、計時、攻擊條保持正向 */
+body.noise main{filter:blur(4px) hue-rotate(140deg) contrast(1.6)}
+#warn{position:fixed;left:0;right:0;top:0;z-index:19;display:none;background:#ffb300;color:#000;text-align:center;font-size:24px;font-weight:900;padding:12px;animation:blink .3s steps(2) infinite}
+@keyframes blink{50%{opacity:.55}}
+#noise{position:fixed;inset:0;z-index:15;pointer-events:none;display:none;opacity:.45;
+  background:repeating-linear-gradient(0deg,#fff1 0 2px,#0000 2px 5px),repeating-linear-gradient(90deg,#f0f2 0 3px,#0ff1 3px 7px);
+  animation:jit .12s steps(2) infinite}
+body.noise #noise{display:block}
+@keyframes jit{0%{transform:translate(0,0)}50%{transform:translate(-6px,3px)}100%{transform:translate(5px,-2px)}}
+#mute{position:fixed;inset:0;z-index:14;pointer-events:none;display:none;align-items:center;justify-content:center;font-size:64px;font-weight:900;color:#ff6b6b;text-shadow:0 0 30px #000}
+body.mute #mute{display:flex}
+#motionBtn{margin-top:22px;font-size:20px;padding:14px 22px;background:#26324f}
 </style>
 </head>
 <body>
@@ -111,14 +130,19 @@ button:disabled{opacity:.4}
   </section>
 </main>
 
-<div id="overlay"><h1 id="ovTitle"></h1><p id="ovText"></p><button id="unlockBtn">解鎖</button><p id="ovSub"></p></div>
+<div id="overlay"><h1 id="ovTitle"></h1><p id="ovText"></p><button id="unlockBtn">解鎖</button><p id="ovSub"></p><button id="motionBtn">點我開啟「搖晃」感應</button></div>
 <div id="net"></div>
+<div id="noise"></div>
+<div id="warn">⚠ 台下駭客鎖定你了！資安中心在擋…準備搖 iPad！</div>
+<div id="mute">禁言中 🤐<br>只能比手畫腳</div>
+<div id="atk"><b id="atkTitle"></b><span id="atkText"></span><div class="meter" id="meter"></div><button id="fakeShake" style="display:none">（測試用）模擬搖晃</button></div>
 
 <script>
 // ---------------------------------------------------------------- 設定
 const Q = new URLSearchParams(location.search);
 const ROOM = (Q.get("room") || "A").toUpperCase();
-const SERVER = (Q.get("server") || location.origin).replace(/\/$/, "");
+const SERVER = (Q.get("server") || (location.origin + "/api")).replace(/\/$/, "");
+const DEBUG = Q.has("debug");
 const MAC = Q.get("id") || ("nycu_escape_" + ROOM);
 const $ = id => document.getElementById(id);
 let P, pw = null, registered = false;
@@ -168,10 +192,56 @@ async function loop() {
       V = v; render();
     }
     if (pending && Date.now() - lastSent > 1000) { push("Action-I", pending.data); lastSent = Date.now(); }
+    if (wantShake && !pending) { wantShake = false; shake(); }
     if (V && V.phase === "unlock" && V.win.open && unlockW === V.win.w) push("Unlock-I", [curR, V.win.w, 1]);
     $("net").textContent = "IoTtalk ✓";
   } catch (e) { $("net").textContent = "IoTtalk 連線中… " + e.message; registered = false; }
-  setTimeout(loop, 150);
+  setTimeout(loop, 250);
+}
+
+// ---------------------------------------------------------------- 搖晃（DeviceMotion；iPad 要 HTTPS + 使用者點一下允許）
+const SHAKE_A = +(Q.get("shake") || 14);   // 加速度門檻 m/s²，實機再調
+const SHAKE_N = 4;                          // 1.5 秒內要甩幾下
+let motionOn = false, peaks = [], lastPeak = 0;
+async function enableMotion() {
+  try {
+    if (typeof DeviceMotionEvent !== "undefined" && typeof DeviceMotionEvent.requestPermission === "function") {
+      if (await DeviceMotionEvent.requestPermission() !== "granted") { $("motionBtn").textContent = "沒有允許，請重新整理再按一次"; return; }
+    }
+    window.addEventListener("devicemotion", onMotion);
+    motionOn = true; $("motionBtn").textContent = "搖晃感應已開啟 ✓";
+  } catch (e) { $("motionBtn").textContent = "這台裝置不能用搖晃（" + e.message + "）"; }
+}
+function onMotion(e) {
+  const a = e.acceleration;
+  let m;
+  if (a && a.x != null) m = Math.hypot(a.x, a.y, a.z);
+  else { const g = e.accelerationIncludingGravity; if (!g || g.x == null) return; m = Math.abs(Math.hypot(g.x, g.y, g.z) - 9.81); }
+  const t = Date.now();
+  if (m > SHAKE_A && t - lastPeak > 120) { peaks.push(t); lastPeak = t; }
+  peaks = peaks.filter(p => t - p < 1500);
+  if (V && V.attack && V.attack.kind) {
+    drawMeter();
+    if (peaks.length >= SHAKE_N) { peaks = []; shake(); }
+  }
+}
+let wantShake = false;     // 搖的時候剛好有別的動作在等回應：先記住，等它回來再送（不要把搖晃吃掉）
+function shake() {
+  if (!(V && V.attack && V.attack.kind && V.attack.kind !== 5)) return;
+  if (pending) { wantShake = true; return; }
+  sendAction(6, V.attack.id);
+}
+// 沒有搖晃感應（沒允許 / 不是 HTTPS）時的備案：3 秒內狂點 10 下才算一次「搖」，不能點一下就解除
+const TAP_N = DEBUG ? 1 : 10;
+let taps = [];
+function fallbackTap() {
+  const t = Date.now();
+  taps = taps.filter(p => t - p < 3000); taps.push(t);
+  $("fakeShake").textContent = TAP_N > 1 ? `沒有搖晃感應：狂點這裡 ${taps.length}/${TAP_N}` : "（測試用）模擬搖晃";
+  if (taps.length >= TAP_N) { taps = []; shake(); }
+}
+function drawMeter() {
+  $("meter").innerHTML = Array.from({length: SHAKE_N}, (_, i) => `<i class="${i < peaks.length ? "on" : ""}"></i>`).join("");
 }
 
 // ---------------------------------------------------------------- 畫面
@@ -198,7 +268,7 @@ function build() {
   $("sendChip").textContent = `送往 ${P.name[P.helps[ROOM]]}`;
   $("c2sub").textContent = `訊號由${up}的開關控制。告訴他目標在哪一格，訊號打中目標時按「接通」。`;
   $("map").innerHTML = P.map_icons[ROOM].map((n, i) =>
-    `<div class="cell" data-cell="${i}"><div class="ic">${ICON(n)}</div><div>${n}</div><div class="pos">${P.cell_names[i]}</div></div>`).join("");
+    `<div class="cell" data-cell="${i}" style="grid-column:${i < 2 ? 1 : 2};grid-row:${i % 2 + 1}"><div class="ic">${ICON(n)}</div><div>${n}</div><div class="pos">${P.cell_names[i]}</div></div>`).join("");
   $("c3title").textContent = `③ ${down}的開關（你控制）`;
   $("c3sub").textContent = `你看不到${down}的線路圖。照${down}說的切開關，再按送出。`;
   $("log").textContent = "「" + P.logs[ROOM] + "」";
@@ -216,6 +286,9 @@ function build() {
   $("draft").onclick = e => { const b = e.target.closest("[data-draft]"); if (b && draft.length < 4 && !draft.includes(+b.dataset.draft)) { draft.push(+b.dataset.draft); render(); } };
   $("clearDraft").onclick = () => { draft = []; render(); };
   $("answer").onclick = e => { const b = e.target.closest("[data-ans]"); if (b) sendAction(4, +b.dataset.ans); };
+  $("motionBtn").onclick = enableMotion;
+  $("fakeShake").onclick = fallbackTap;
+  document.addEventListener("keydown", e => { if (e.key === "s" || e.key === "S") shake(); });   // 電腦測試：按 S = 搖
   $("unlockBtn").onclick = () => { if (V && V.win.open) { unlockW = V.win.w; push("Unlock-I", [curR, V.win.w, 1]); render(); } };
 }
 function render() {
@@ -255,9 +328,27 @@ function render() {
   document.querySelectorAll("#slots .slot span").forEach((sp, i) => sp.textContent = draft[i] !== undefined ? ICON(P.order_icons[draft[i]]) : "");
   document.querySelectorAll("[data-ans]").forEach(b => b.disabled = V.ready || busy);
   $("askText").innerHTML = V.ready ? `<span class="ok">答對了 ✓</span>` : `你要回答：第 ${P.ask_pos[ROOM]} 個是哪一個？`;
+  // 台下駭客的攻擊
+  const at = V.attack || {kind: 0};
+  document.body.classList.toggle("flip", at.kind === 1);
+  document.body.classList.toggle("noise", at.kind === 2);
+  document.body.classList.toggle("mute", at.kind === 3);
+  const showAtk = at.kind > 0 && V.phase === "play";
+  $("warn").style.display = V.warned && !showAtk && V.phase === "play" ? "block" : "none";
+  if (!showAtk) wantShake = false;
+  $("atk").style.display = showAtk ? "block" : "none";
+  if (showAtk) {
+    $("atkTitle").textContent = at.kind === 5 ? "台下駭客偷走了 15 秒！" : `台下駭客攻擊你：${at.name}！（${Math.ceil(at.left)} 秒）`;
+    $("atkText").textContent = at.kind === 5 ? "" : (motionOn ? "用力搖 iPad 甩掉它！" : "用力搖 iPad 甩掉它！（還沒開啟搖晃感應）");
+    $("meter").style.display = at.kind === 5 ? "none" : "flex";
+    $("fakeShake").style.display = (DEBUG || !motionOn) && at.kind !== 5 ? "inline-block" : "none";
+    if (!taps.length) $("fakeShake").textContent = TAP_N > 1 ? `沒有搖晃感應：狂點這裡 0/${TAP_N}` : "（測試用）模擬搖晃";
+    drawMeter();
+  } else peaks = [];
   // 全螢幕狀態
   const ov = $("overlay"), btn = $("unlockBtn");
   btn.style.display = "none"; $("ovSub").textContent = "";
+  $("motionBtn").style.display = (V.phase === "lobby" || !V.r) ? "inline-block" : "none";
   if (V.phase === "lobby" || !V.r) {
     ov.style.display = "flex"; $("ovTitle").textContent = P.name[ROOM]; $("ovText").textContent = "等待主持人開始…";
   } else if (V.phase === "unlock") {
@@ -269,6 +360,8 @@ function render() {
       const miss = ["A", "B", "C"].filter((x, i) => V.win.missing >> i & 1).map(x => P.short[x]);
       $("ovSub").textContent = miss.length ? "還沒按到：" + miss.join("、") : "";
     } else { $("ovText").textContent = "沒有同時按到，準備再來一次…"; }
+  } else if (V.phase === "lose") {
+    ov.style.display = "flex"; $("ovTitle").textContent = "時間到！台下駭客獲勝"; $("ovText").textContent = "下一局再逃一次吧";
   } else if (V.phase === "win") {
     ov.style.display = "flex"; $("ovTitle").textContent = "逃脫成功！"; $("ovText").textContent = `用時 ${Math.floor(V.elapsed / 60)} 分 ${V.elapsed % 60} 秒`;
   } else ov.style.display = "none";

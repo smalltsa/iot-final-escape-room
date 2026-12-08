@@ -81,7 +81,8 @@ class H(BaseHTTPRequestHandler):
         return json.loads(self.rfile.read(n) or b"{}")
 
     def _parts(self):
-        return [p for p in self.path.split("?")[0].split("/") if p]
+        p = [p for p in self.path.split("?")[0].split("/") if p]
+        return p[1:] if p[:1] == ["api"] else p      # 網頁一律打 /api/...（和 relay.py 相同）
 
     def do_OPTIONS(self):
         self._send(200, "")

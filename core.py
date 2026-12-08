@@ -4,7 +4,9 @@
 從 IoTtalk 收 join 的判定結果（ResultX-O、Gate-O），再把每個校區該看到的畫面送回去（ViewX-I）。
 規則判斷本身在 IoTtalk 的 join function（見 wiring.py），這裡只負責記錄和畫面。
 
-主持人按鍵：空白鍵 開始/下一局   1 2 3 給交大/陽明/台南提示   R 回到大廳   F 全螢幕   Esc 離開
+台下駭客：全班掃投影上的 QR code（relay.py 的 /h），集氣攻擊台上；攻擊經過 IoTtalk 的 Join_Hack 判定。
+主持人按鍵：空白鍵 開始/下一局   1 2 3 給交大/陽明/台南提示   S 防火牆（被鎖定後 4 秒內按；之後換 HoloLens）
+            R 回到大廳   F 全螢幕   Esc 離開
 用法：python core.py            （預設連本機假 IoTtalk http://127.0.0.1:9999）
       set IOTTALK=https://class.iottalk.tw && python core.py   （正式伺服器）
 """
@@ -18,8 +20,18 @@ ENDPOINT = os.environ.get("IOTTALK", "http://127.0.0.1:9999").rstrip("/")
 MAC = os.environ.get("CORE_ID", "nycu_escape_core")
 ROOMS = P["rooms"]
 NAME, SHORT, DOWN, UP = P["name"], P["short"], P["helps"], P["helped_by"]
-IDFS = [f"Rule{x}-I" for x in ROOMS] + [f"View{x}-I" for x in ROOMS] + ["Window-I"]
-ODFS = [f"Result{x}-O" for x in ROOMS] + ["Gate-O"]
+IDFS = [f"Rule{x}-I" for x in ROOMS] + [f"View{x}-I" for x in ROOMS] + ["Window-I", "HackRule-I", "HackView-I"]
+ODFS = [f"Result{x}-O" for x in ROOMS] + ["Gate-O", "Attack-O"]
+PUBLIC_URL = os.environ.get("PUBLIC_URL", "")      # 台下手機要開的網址（tunnel 網址）；沒設就用筆電區網 IP
+
+# 台下駭客的招式：名稱、持續秒數（偷時間是立刻生效）。假提示已刪除（會破壞三人互信）
+ATTACKS = {1: ("畫面倒轉", 6), 2: ("雜訊干擾", 6), 3: ("禁言", 6), 5: ("偷時間", 0)}
+WARN = float(os.environ.get("HACK_WARN", 4))           # 鎖定後幾秒才打中（資安中心在這段時間按 S 擋下）
+COOLDOWN = int(os.environ.get("HACK_COOLDOWN", 25))    # 從鎖定起算，下一次攻擊至少間隔幾秒
+FIRST_QUIET = int(os.environ.get("HACK_QUIET", 20))    # 開局幾秒內不能攻擊
+MAX_ATTACKS = int(os.environ.get("HACK_MAX", 6))       # 一局最多被鎖定幾次
+SHIELDS = 3            # 資安中心一局有幾次防火牆
+STEAL_SEC = 15
 
 RETRY = {
     1: "這顆不對：再對一次你的出貨外型，和{down}喊的針腳數",
@@ -93,6 +105,11 @@ class Room:
         self.msg = ""
         self.last_prog = time.time()
         self.boost = 0              # 主持人手動提示
+        self.att_kind, self.att_until = 0, 0.0     # 正在被台下攻擊的招式、到幾點
+        self.att_id = 0                            # 這次攻擊的編號（搖 iPad 要對得上才能解除）
+
+    def attacked(self, now=None):
+        return bool(self.att_kind) and (now or time.time()) < self.att_until
 
 
 class Game:
@@ -114,14 +131,30 @@ class Game:
         self.rev = 0
         self.dirty = True
         self.last_view_push = 0
+        self.reset_hack()
+
+    def reset_hack(self):
+        self.cool_until = 0.0
+        self.shields = SHIELDS
+        self.last_hseq = 0
+        self.n_attacks = 0
+        self.warn = None            # 被鎖定、還沒打中：dict(hseq, kind, target, until)
+        self.last_target = None
+        self.last_attack = None     # dict(hseq, kind, target, res, t)  res 1 打中 2 擋下
+        self.hits = {x: 0 for x in ROOMS}
+        self.blocked = 0
+        self.banner = None          # (文字, 顏色, 開始時間)
+        self.was_cool = None
 
     # ---- 局的控制
     def new_round(self):
-        self.r = int(time.time()) % 100000000
+        self.r = max(self.r + 1, int(time.time()) % 100000000)   # 同一秒連開兩局也不會撞號
         self.rooms = {x: Room(x) for x in ROOMS}
         self.phase, self.t0, self.t_end = "play", time.time(), None
         self.w, self.win_open, self.missing, self.reopen_at = 0, False, 7, None
         self.events, self.anims, self.fx = [], [], []
+        self.reset_hack()
+        self.cool_until = time.time() + FIRST_QUIET       # 開局先讓玩家熟悉，台下暫時不能攻擊
         self.event("新的一局開始！")
         self.link.push("Window-I", [self.r, 0, 0])
         self.push_rules()
@@ -129,6 +162,9 @@ class Game:
 
     def to_lobby(self):
         self.phase = "lobby"
+        self.warn = None                               # 回大廳：取消還沒打中的鎖定和正在進行的攻擊
+        for R in self.rooms.values():
+            R.att_kind, R.att_until = 0, 0.0
         self.win_open = False
         self.link.push("Window-I", [self.r, self.w, 0])
         self.dirty = True
@@ -151,11 +187,94 @@ class Game:
         target = P["targets"][x][R.st] if R.chip_recv and R.st < 2 else -1
         log_open = R.st == 2 and not R.ready
         return [self.r, P["chip_ok"][x], int(R.chip_sent), int(can_signal), int(R.chip_recv),
-                target, R.beam_cell, R.beam_id, int(log_open), P["answer"][x]]
+                target, R.beam_cell, R.beam_id, int(log_open), P["answer"][x],
+                R.att_id if R.attacked() and R.att_kind != 5 else 0]
+
+    def can_attack(self):
+        return (self.phase == "play" and time.time() >= self.cool_until and not self.warn
+                and self.n_attacks < MAX_ATTACKS and self.eligible() != 0)
+
+    def eligible(self):
+        """可以被鎖定的校區（位元 1 交大 2 陽明 4 台南）：剛被打過的休息一次，已答完的不再被打。"""
+        m = 0
+        for i, x in enumerate(ROOMS):
+            if not self.rooms[x].ready and x != self.last_target:
+                m |= 1 << i
+        return m
 
     def push_rules(self):
         for x in ROOMS:
             self.link.push(f"Rule{x}-I", self.rule(x))
+        self.link.push("HackRule-I", [self.r, int(self.can_attack()), self.eligible()])
+
+    # ---- 台下駭客
+    def on_attack(self, a):
+        """Join_Hack 判定「可以鎖定」→ 先預警 WARN 秒，資安中心沒擋就打中。"""
+        r, hseq, kind, ti, res = [int(v) for v in a[:5]]
+        if (r != self.r or hseq <= self.last_hseq or res != 1 or kind not in ATTACKS
+                or not self.can_attack() or not 0 <= ti < len(ROOMS) or not self.eligible() >> ti & 1):
+            return
+        self.last_hseq = hseq
+        x = ROOMS[ti]
+        now = time.time()
+        self.n_attacks += 1
+        self.last_target = x
+        self.cool_until = now + COOLDOWN
+        self.warn = dict(hseq=hseq, kind=kind, target=x, until=now + WARN)
+        name = ATTACKS[kind][0]
+        self.event(f"台下鎖定{SHORT[x]}：{name}（{WARN:.0f} 秒後打中）")
+        self.banner = (f"台下駭客鎖定{SHORT[x]}：{name}！資安中心快擋！", (255, 200, 80), now)
+        self.fx.append(("ping", x, now, (255, 200, 80)))
+        self.push_rules()
+        self.dirty = True
+
+    def resolve_attack(self, blocked):
+        w, self.warn = self.warn, None
+        x, kind = w["target"], w["kind"]
+        R = self.rooms[x]
+        name, dur = ATTACKS[kind]
+        now = time.time()
+        self.last_attack = dict(hseq=w["hseq"], kind=kind, target=x, res=2 if blocked else 1, t=now)
+        if blocked:                                     # 資安中心的防火牆擋下
+            self.shields = max(0, self.shields - 1)
+            self.blocked += 1
+            self.event(f"防火牆擋下台下對{SHORT[x]}的「{name}」！")
+            self.banner = (f"擋下了！台下想對{SHORT[x]}「{name}」", (120, 200, 255), now)
+            self.fx.append(("burst", x, now, (120, 200, 255)))
+        else:
+            self.hits[x] += 1
+            if kind == 5:
+                if self.t0:
+                    self.t0 -= STEAL_SEC
+                R.att_kind, R.att_until = kind, now + 2.5        # 只顯示一下，不用解除
+            else:
+                R.att_kind, R.att_until = kind, now + dur
+            R.att_id = w["hseq"]
+            self.event(f"台下駭客打中{SHORT[x]}：{name}！")
+            self.banner = (f"台下駭客 → {SHORT[x]}：{name}！", (255, 90, 90), now)
+            self.fx.append(("wrong", x, now, (255, 60, 60)))
+            self.fx.append(("flash", None, now, (255, 40, 40)))
+        self.push_rules()
+        self.dirty = True
+
+    def clear_attack(self, R, why):
+        if R.att_kind:
+            R.att_kind, R.att_until = 0, 0.0
+            if why:
+                self.event(why)
+            self.dirty = True
+
+    def press_shield(self):
+        """資安中心按防火牆：只在「被鎖定、還沒打中」的 WARN 秒內有用。"""
+        if self.phase != "play":
+            return
+        if self.warn and self.shields > 0:
+            self.resolve_attack(blocked=True)
+        elif self.warn:
+            self.event("防火牆用完了！")
+        else:
+            self.event("現在沒有攻擊，防火牆沒用掉")
+        self.dirty = True
 
     # ---- IoTtalk → 判定結果
     def on_result(self, x, res):
@@ -197,8 +316,17 @@ class Game:
             R.msg = "答對了！等其他校區完成，或去幫他們"
             self.event(f"{SHORT[x]}  解鎖密碼答對")
             self.fx.append(("burst", x, now, (120, 255, 160)))
+        elif code == 6:
+            name = ATTACKS.get(R.att_kind, ("攻擊", 0))[0]
+            if val != R.att_id:
+                return                                  # 舊的搖晃，不能解除新的攻擊
+            self.clear_attack(R, f"{SHORT[x]}搖掉了台下的「{name}」")
+            R.msg = "甩掉攻擊了！繼續"
+            self.fx.append(("burst", x, now, (120, 200, 255)))
         elif code == 9:
             R.msg = "晶片已經送過了"
+        elif code == 0 and val == 9:
+            pass                                    # 沒被攻擊卻搖了，不用理
         elif code == 0:
             R.msg = RETRY.get(val, "再試一次").format(down=SHORT[d], up=SHORT[u])
             self.fx.append(("wrong", x, now, (255, 60, 60)))
@@ -208,6 +336,9 @@ class Game:
             self.open_window()
 
     def open_window(self):
+        for R in self.rooms.values():                  # 進入三人解鎖：停止台下攻擊
+            R.att_kind, R.att_until = 0, 0.0
+        self.warn = None
         self.phase = "unlock"
         self.w += 1
         self.win_open, self.deadline, self.missing, self.reopen_at = True, time.time() + P["unlock_window"], 7, None
@@ -243,6 +374,27 @@ class Game:
                 self.dirty = True
             elif not self.win_open and self.reopen_at and now > self.reopen_at:
                 self.open_window()
+        changed = False
+        if self.phase in ("play", "unlock") and self.elapsed() >= P["time_limit"]:   # 時間到：駭客勝
+            self.phase, self.t_end, self.win_open, self.warn = "lose", now, False, None
+            for R in self.rooms.values():
+                R.att_kind, R.att_until = 0, 0.0
+            self.link.push("Window-I", [self.r, self.w, 0])
+            self.event("時間到！台下駭客獲勝")
+            self.fx.append(("flash", None, now, (255, 40, 40)))
+            changed = True
+        if self.warn and now >= self.warn["until"]:         # 預警時間到，資安中心沒擋 → 打中
+            self.resolve_attack(blocked=False)
+        for R in self.rooms.values():                       # 攻擊時間到，自動解除
+            if R.att_kind and now >= R.att_until:
+                R.att_kind, R.att_until = 0, 0.0
+                changed = True
+        cool = self.can_attack()
+        if cool != self.was_cool:                           # 冷卻結束 / 開始 → 告訴 join
+            self.was_cool, changed = cool, True
+        if changed:
+            self.push_rules()
+            self.dirty = True
         if self.dirty or now - self.last_view_push > 0.5:
             self.push_views()
 
@@ -290,10 +442,27 @@ class Game:
                      beam_id=R.beam_id, ready=R.ready, log_open=R.st == 2,
                      can_signal=D.chip_recv and D.st < 2, down_st=D.st, down_recv=D.chip_recv,
                      msg=R.msg, hint=self.hint(x),
+                     attack=dict(kind=R.att_kind if R.attacked() else 0, id=R.att_id,
+                                 name=ATTACKS.get(R.att_kind, ("", 0))[0],
+                                 left=round(max(0, R.att_until - time.time()), 1)),
+                     warned=bool(self.warn and self.warn["target"] == x),
                      win=dict(w=self.w, open=self.win_open,
                               left=round(max(0, self.deadline - time.time()), 1),
                               missing=self.missing))
             self.link.push(f"View{x}-I", [json.dumps(v, ensure_ascii=False)])
+        now = time.time()
+        la = self.last_attack
+        wn = self.warn
+        hv = dict(r=self.r, rev=self.rev, phase=self.phase, cd=int(math.ceil(max(0, self.cool_until - now))),
+                  can=int(self.can_attack()), eligible=self.eligible(), shields=self.shields,
+                  left_attacks=MAX_ATTACKS - self.n_attacks, left=int(max(0, P["time_limit"] - self.elapsed())),
+                  warn=dict(hseq=wn["hseq"], target=wn["target"], name=ATTACKS[wn["kind"]][0],
+                            left=round(max(0, wn["until"] - now), 1)) if wn else None,
+                  last=dict(hseq=la["hseq"], kind=la["kind"], name=ATTACKS[la["kind"]][0], target=la["target"],
+                            res=la["res"], ago=int(now - la["t"])) if la else None,
+                  attacks={x: ATTACKS[R.att_kind][0] for x, R in self.rooms.items() if R.attacked()},
+                  hits=self.hits, blocked=self.blocked)
+        self.link.push("HackView-I", [json.dumps(hv, ensure_ascii=False)])
         self.dirty = False
         self.last_view_push = time.time()
 
@@ -388,6 +557,64 @@ def main():
     def progress(R):
         return (R.chip_recv + (R.st >= 1) + (R.st >= 2) + R.ready) / 4
 
+    # 台下掃的 QR code
+    import qrcode, socket
+    url = PUBLIC_URL
+    if not url:
+        try:
+            sk = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            sk.connect(("8.8.8.8", 80))
+            url = f"http://{sk.getsockname()[0]}:8000"
+            sk.close()
+        except OSError:
+            url = "http://127.0.0.1:8000"
+    url = url.rstrip("/") + "/h"
+    qr = qrcode.QRCode(border=2, error_correction=qrcode.constants.ERROR_CORRECT_L)
+    qr.add_data(url)
+    qr.make()
+    qm = qr.get_matrix()
+    qr_img = pygame.Surface((len(qm), len(qm)))
+    qr_img.fill((255, 255, 255))
+    for yy, row in enumerate(qm):
+        for xx, on in enumerate(row):
+            if on:
+                qr_img.set_at((xx, yy), (0, 0, 0))
+
+    def draw_hacker_panel(now):
+        size = 150 if g.phase == "play" else 210
+        img = pygame.transform.scale(qr_img, (size, size))
+        x0, y0 = W - size - 30, H - size - 46
+        pygame.draw.rect(screen, (255, 255, 255), (x0 - 6, y0 - 6, size + 12, size + 12), border_radius=8)
+        screen.blit(img, (x0, y0))
+        text("掃我當駭客", f_sm, (255, 120, 120), (x0 + size // 2, y0 - 34), "center")
+        text(url.replace("https://", "").replace("http://", ""), f_xs, DIM, (x0 + size // 2, y0 + size + 18), "center")
+        if g.phase != "play":
+            return
+        cd = max(0, g.cool_until - now)                       # 冷卻條 + 防火牆
+        bx, by = x0 - 250, y0 + 10
+        text("台下駭客", f_sm, (255, 120, 120), (bx, by))
+        bar = pygame.Rect(bx, by + 34, 210, 12)
+        pygame.draw.rect(screen, LINE, bar, border_radius=6)
+        if g.n_attacks >= MAX_ATTACKS:
+            text("攻擊次數用完了", f_xs, DIM, (bx, by + 52))
+        elif g.warn:
+            pygame.draw.rect(screen, (255, 200, 80), bar, border_radius=6)
+            text_fx(f"鎖定{SHORT[g.warn['target']]}！按 S 擋下", f_xs, (255, 200, 80), (bx, by + 52), "topleft",
+                    a=150 + 105 * math.sin(now * 10))
+        elif cd > 0:
+            frac = 1 - cd / max(COOLDOWN, FIRST_QUIET)
+            pygame.draw.rect(screen, (150, 70, 70), (bar.x, bar.y, int(bar.w * max(0, frac)), bar.h), border_radius=6)
+            text(f"冷卻中 {int(math.ceil(cd))} 秒（剩 {MAX_ATTACKS - g.n_attacks} 次）", f_xs, DIM, (bx, by + 52))
+        else:
+            pygame.draw.rect(screen, (255, 80, 80), bar, border_radius=6)
+            text_fx("可以攻擊了！", f_xs, (255, 120, 120), (bx, by + 52), "topleft", a=150 + 105 * math.sin(now * 8))
+        text("防火牆", f_sm, (120, 200, 255), (bx, by + 84))
+        for k in range(SHIELDS):
+            c = (120, 200, 255) if k < g.shields else LINE
+            pygame.draw.polygon(screen, c, [(bx + 90 + k * 34, by + 88), (bx + 112 + k * 34, by + 88),
+                                            (bx + 112 + k * 34, by + 102), (bx + 101 + k * 34, by + 114),
+                                            (bx + 90 + k * 34, by + 102)], 0 if k < g.shields else 2)
+
     running = True
     while running:
         for ev in pygame.event.get():
@@ -396,10 +623,12 @@ def main():
             elif ev.type == pygame.KEYDOWN:
                 if ev.key == pygame.K_ESCAPE:
                     running = False
-                elif ev.key == pygame.K_SPACE and g.phase in ("lobby", "win"):
+                elif ev.key == pygame.K_SPACE and g.phase in ("lobby", "win", "lose"):
                     g.new_round()
                 elif ev.key == pygame.K_r:
                     g.to_lobby()
+                elif ev.key == pygame.K_s:
+                    g.press_shield()
                 elif ev.key == pygame.K_f:
                     pygame.display.toggle_fullscreen()
                 elif ev.key in (pygame.K_1, pygame.K_2, pygame.K_3) and g.phase == "play":
@@ -413,6 +642,8 @@ def main():
             odf, data = link.inbox.get()
             if odf == "Gate-O":
                 g.on_gate(data)
+            elif odf == "Attack-O":
+                g.on_attack(data)
             else:
                 g.on_result(odf[6], data)
         g.tick()
@@ -540,8 +771,18 @@ def main():
                     pip_t.pop((x, k), None)
                 pygame.draw.circle(screen, (255, 255, 255) if ok else LINE, (px, cy + 28), int(rad))
                 text(lab, f_xs, DIM if not done else (240, 240, 240), (px, cy + 50), "center")
+            if g.phase == "play" and g.warn and g.warn["target"] == x:     # 被鎖定：黃色準心縮小
+                k = max(0.0, g.warn["until"] - now) / WARN
+                glow((cx, cy), 120 + 60 * k, (255, 200, 80), 230, 5)
+                text_fx(f"被鎖定！{max(0.0, g.warn['until'] - now):.1f}", f_sm, (255, 200, 80), (cx, cy + 150),
+                        scale=1 + 0.08 * abs(math.sin(now * 10)))
             if g.phase == "play" and g.hint(x):
                 text_fx("提示中", f_xs, (255, 210, 90), (cx, cy - 146), a=150 + 105 * math.sin(now * 5))
+            if g.phase == "play" and R.attacked():                    # 被台下攻擊：紅色閃爍外圈 + 招式名
+                glow((cx, cy), 132, (255, 60, 60), 120 + 100 * math.sin(now * 12), 6)
+                left_a = max(0.0, R.att_until - now)
+                tag = ATTACKS[R.att_kind][0] + ("" if R.att_kind == 5 else f" {left_a:.0f}s  快搖 iPad！")
+                text_fx(tag, f_sm, (255, 110, 110), (cx, cy + 150), scale=1 + 0.05 * abs(math.sin(now * 8)))
             if g.phase == "unlock":
                 pressed = not (g.missing >> i & 1)
                 if pressed:
@@ -580,6 +821,17 @@ def main():
             else:
                 text(e, f_xs, DIM, (30, 500 + k * 24))
 
+        if g.phase == "play" and g.banner and now - g.banner[2] < 2.8:     # 攻擊 / 擋下的大字
+            age = now - g.banner[2]
+            sc = 0.4 + 0.6 * ease_back(min(1, age / 0.4))
+            a = 255 if age < 2.2 else 255 * (2.8 - age) / 0.6
+            band = pygame.Surface((W, 76), pygame.SRCALPHA)
+            band.fill((20, 0, 0, int(min(200, a))))
+            screen.blit(band, (0, 112))
+            text_fx(g.banner[0], f_big, g.banner[1], (W // 2, 150), scale=sc, a=a)
+        if g.phase == "play":
+            draw_hacker_panel(now)
+
         if g.phase == "lobby":
             overlay((0, 0, 0, 190))
             title = "校園系統被駭了！"
@@ -595,6 +847,7 @@ def main():
             for k, l in enumerate(lines):
                 text(l, f_mid, INK, (W // 2, 320 + k * 44), "center")
             text_fx("主持人按空白鍵開始", f_big, (255, 220, 120), (W // 2, 520), a=150 + 105 * math.sin(now * 3.5))
+            draw_hacker_panel(now)
         elif g.phase == "unlock":
             if g.win_open:
                 frac = max(0.0, min(1.0, (g.deadline - now) / P["unlock_window"]))
@@ -607,6 +860,13 @@ def main():
                                  (bar.x, bar.y, int(bar.w * frac), bar.h), border_radius=5)
             else:
                 text_fx("準備下一次解鎖…", f_title, (255, 240, 120), (W // 2, 120), a=140 + 115 * math.sin(now * 6))
+        elif g.phase == "lose":
+            overlay((40, 0, 0, 170))
+            age = now - (g.t_end or now)
+            sc = 0.3 + 0.7 * ease_back(min(1, age / 0.6))
+            text_fx("時間到！台下駭客獲勝", f_huge, (255, 90, 90), (W // 2, 300), scale=max(0.05, sc))
+            text(f"台下打中 {sum(g.hits.values())} 次｜資安中心擋下 {g.blocked} 次", f_big, INK, (W // 2, 400), "center")
+            text("空白鍵：下一局", f_mid, DIM, (W // 2, 470), "center")
         elif g.phase == "win":
             overlay((0, 0, 0, 150))
             for c in confetti:
@@ -623,9 +883,10 @@ def main():
             sc = 0.3 + 0.7 * ease_back(min(1, age / 0.6))
             text_fx("逃脫成功！", f_huge, (120, 255, 160), (W // 2, 300), scale=max(0.05, sc))
             t = g.elapsed()
-            text(f"用時 {int(t // 60)} 分 {int(t % 60)} 秒", f_big, INK, (W // 2, 400), "center")
+            text(f"用時 {int(t // 60)} 分 {int(t % 60)} 秒｜被打中 {sum(g.hits.values())} 次、擋下 {g.blocked} 次",
+                 f_big, INK, (W // 2, 400), "center")
             text("空白鍵：下一局", f_mid, DIM, (W // 2, 470), "center")
-        text("空白鍵 開始｜1 2 3 提示｜R 大廳｜F 全螢幕", f_xs, DIM, (30, H - 30))
+        text("空白鍵 開始｜1 2 3 提示｜S 防火牆｜R 大廳｜F 全螢幕", f_xs, DIM, (30, H - 30))
         pygame.display.flip()
         if os.environ.get("SHOT") and pygame.time.get_ticks() % 1000 < 20:
             pygame.image.save(screen, os.environ["SHOT"].replace("%d", str(int(now))))     # 測試用截圖

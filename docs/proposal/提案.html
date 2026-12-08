@@ -1,0 +1,189 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<title>IoT 期末提案：陽明交大三校區逃脫</title>
+<style>
+@page{size:A4;margin:12mm 13mm 12mm}
+:root{--ink:#111;--ink2:#555;--line:#ddd;--blue:#1b5fb3;--card:#f4f6f9;--pink:#fde3ea;--green:#0a8a5a}
+*{box-sizing:border-box}
+body{margin:0;color:var(--ink);font:10.5pt/1.6 "Noto Sans TC","Microsoft JhengHei","PingFang TC",sans-serif}
+h1{font-size:21pt;line-height:1.2;margin:0 0 4px}
+h2{font-size:14pt;margin:18px 0 6px;padding-bottom:3px;border-bottom:2px solid var(--blue);break-after:avoid}
+h3{font-size:11.5pt;margin:12px 0 4px;break-after:avoid}
+p{margin:4px 0}
+.sub{color:var(--ink2);margin:0 0 10px}
+.hero{background:var(--blue);color:#fff;padding:12px 16px;border-radius:4px;margin:8px 0 10px}
+.hero b{font-size:12pt}
+.box{background:var(--card);border-left:4px solid var(--blue);padding:8px 12px;margin:8px 0;break-inside:avoid}
+.warn{background:var(--pink);border-left-color:#c2185b}
+.ok{border-left-color:var(--green)}
+table{border-collapse:collapse;width:100%;margin:6px 0;font-size:9.5pt;break-inside:avoid}
+th,td{border:1px solid var(--line);padding:4px 7px;text-align:left;vertical-align:top}
+th{background:var(--card);font-weight:600}
+pre{background:var(--card);padding:8px 10px;font-size:8.8pt;line-height:1.45;white-space:pre-wrap;margin:6px 0;break-inside:avoid;border-radius:3px}
+ul,ol{margin:4px 0;padding-left:20px}li{margin:2px 0}
+.muted{color:var(--ink2);font-size:9pt}
+.pb{break-before:page}
+</style>
+</head>
+<body>
+
+<h1>陽明交大三校區逃脫</h1>
+<p class="sub">IoT 期末專題提案（初稿，2026-12-01）· 平台：IoTtalk v1 · 給組員討論用</p>
+
+<div class="hero">
+<b>一句話：</b>陽明交大的校園系統被駭了。三位同學被鎖在<b>交大校區、陽明校區、台南校區</b>三棟大樓裡，要互相傳送門禁晶片、遠端幫彼此接通線路，最後三校區同時送出解鎖訊號，才能一起逃出去。
+</div>
+
+<div class="box">
+<b>報告當天怎麼玩：</b>從台下隨機點 3 位同學上台，每人拿一台 iPad（= 一個校區）。iPad 螢幕朝著玩家，台下看不到；台下看投影上的 pygame 校園地圖、倒數和進度。一局約 6 分鐘。三個人一定要互相講話、一起推理才能過關。所有傳送、機關和判定都經過 IoTtalk。
+</div>
+
+<h2>1. 設計重點</h2>
+<ul>
+<li><b>三校區圍成一圈：</b>交大 → 陽明 → 台南 → 交大。每個人同時要「幫下一個校區」，也「需要上一個校區幫忙」，所以三個人一直都有事做，沒有人在旁邊乾等。</li>
+<li><b>資訊拆開：</b>每個人只看得到一部分線索，不講話就過不了關。</li>
+<li><b>我的操作改變你的畫面：</b>第 2 關裡，你的開關控制的是下一個校區的線路。</li>
+<li><b>不會卡死：</b>每台 iPad 依卡住的秒數自動給提示，主持組員也能手動送提示。</li>
+<li><b>IoTtalk 是核心：</b>每次傳送、接線、答題都經過 IoTtalk 的 join function 判斷，再送到別的校區和投影。報告最後打開 GUI，剪斷一條線，對應的機關就失效，證明規則真的在 IoTtalk 裡。</li>
+</ul>
+<p class="muted">關卡結構參考 Codex（GPT）提出的「三塔環形」設計，再改成陽明交大主題。時間都是估計，要靠試玩確認。</p>
+
+<h2>2. 角色</h2>
+<table>
+<tr><th>角色</th><th>誰</th><th>做什麼</th></tr>
+<tr><td>交大校區</td><td>台下同學 1（iPad A）</td><td>幫陽明校區；需要台南校區幫忙</td></tr>
+<tr><td>陽明校區</td><td>台下同學 2（iPad B）</td><td>幫台南校區；需要交大校區幫忙</td></tr>
+<tr><td>台南校區</td><td>台下同學 3（iPad C）</td><td>幫交大校區；需要陽明校區幫忙</td></tr>
+<tr><td>校園資安中心（主持）</td><td>組員，戴 HoloLens 2</td><td>開場「偵測到入侵」並啟動遊戲；遊戲中看到三校區狀態，必要時送提示；結尾宣布系統恢復</td></tr>
+<tr><td>台下觀眾</td><td>全班</td><td>看投影上的校園地圖和進度，可以幫忙喊</td></tr>
+</table>
+<p>每台 iPad 頂端固定顯示「我是交大校區｜我幫陽明校區｜台南校區幫我」，桌上也放同樣的大字牌。玩家喊校區名就好，不用記陌生人的名字。</p>
+
+<h2>3. 一局流程（約 6 分鐘）</h2>
+<table>
+<tr><th>時間</th><th>三位玩家在做什麼</th><th>投影上台下看到什麼</th></tr>
+<tr><td>0:00–0:20</td><td>認自己的校區、聽開場詞</td><td>入侵動畫，三校區大樓上鎖</td></tr>
+<tr><td>0:20–1:50</td><td>第 1 關：傳送門禁晶片</td><td>晶片沿著路線從一個校區飛到下一個</td></tr>
+<tr><td>1:50–3:50</td><td>第 2 關：遠端接通線路</td><td>線路隨著遠端開關移動，各校區修復進度</td></tr>
+<tr><td>3:50–5:20</td><td>第 3 關：拼出解鎖密碼順序</td><td>三校區依序亮起「可解鎖」</td></tr>
+<tr><td>5:20–5:50</td><td>結局：喊倒數，同時按下解鎖</td><td>三道訊號交會，三校區解鎖，逃脫成功</td></tr>
+</table>
+<p><b>開場詞（15 秒，照念）：</b>「你們各在一個校區。先看平板上你是哪個校區，把你缺的東西喊給對方聽。注意：你的開關控制的是下一個校區。三個校區都修好，最後聽倒數一起按解鎖。」</p>
+
+<h2>4. 三關內容</h2>
+
+<h3>第 1 關｜傳送門禁晶片</h3>
+<p>每人有 4 顆晶片，用「外型（圓、方、三角）」和「針腳數」區分。你自己的出貨單只寫你能送出的外型；下一個校區的讀卡機才知道需要幾隻針腳。所以要喊：「交大，我缺兩隻針腳的！」對方挑出對的那顆，按「送往陽明校區」。</p>
+<table>
+<tr><th>校區</th><th>要喊給上一個校區的話</th><th>自己的 4 顆晶片（出貨外型）</th><th>應該送給下一個校區</th></tr>
+<tr><td>交大</td><td>「台南，我缺一隻針腳的！」</td><td>圓1、圓2、方1、方2（出貨：圓）</td><td>給陽明 <b>圓2</b></td></tr>
+<tr><td>陽明</td><td>「交大，我缺兩隻針腳的！」</td><td>方2、方3、三角2、三角3（出貨：方）</td><td>給台南 <b>方3</b></td></tr>
+<tr><td>台南</td><td>「陽明，我缺三隻針腳的！」</td><td>三角1、三角2、圓1、圓2（出貨：三角）</td><td>給交大 <b>三角1</b></td></tr>
+</table>
+<p>選錯不扣分，晶片保留，提示「再對一次出貨單和對方喊的針腳數」。送對了，收件校區的黑色面板翻開，露出第 2 關的線路圖。</p>
+
+<h3>第 2 關｜我的手，控制你的線路</h3>
+<p>每人手上有一組開關：「左埠／右埠」和「電源上／下」，控制的是<b>下一個校區</b>的訊號落點。自己的螢幕則顯示<b>上一個校區</b>的開關打到哪裡，以及要依序接通的兩個目標。控制者看不到目標，觀測者自己動不了訊號，所以只能靠講的。</p>
+<table>
+<tr><th>線路圖在</th><th>誰握開關</th><th>左上</th><th>左下</th><th>右上</th><th>右下</th><th>依序接通</th></tr>
+<tr><td>交大</td><td>台南</td><td>地球</td><td>試管</td><td>書</td><td>齒輪</td><td>書 → 試管</td></tr>
+<tr><td>陽明</td><td>交大</td><td>齒輪</td><td>書</td><td>地球</td><td>試管</td><td>書 → 地球</td></tr>
+<tr><td>台南</td><td>陽明</td><td>試管</td><td>地球</td><td>齒輪</td><td>書</td><td>齒輪 → 地球</td></tr>
+</table>
+<p>例：陽明看著自己的圖說「交大，書在左下！」交大切左埠、電源往下，按「送出訊號」。陽明的螢幕上訊號落到「書」，陽明按「接通」鎖住第一站，再喊第二站。打錯也不扣分：陽明會看到訊號落在別的圖案上，回一句「左右對了，電源換一下」。</p>
+
+<h3>第 3 關｜拼出解鎖順序</h3>
+<p>第 2 關的兩站都接通後，每人拿到一句只有自己看得到的系統日誌。桌上有四個大圖示：葉、雨滴、鐘、太陽，各用一次。</p>
+<table>
+<tr><th>校區</th><th>只有自己看得到的日誌</th><th>自己要回答</th></tr>
+<tr><td>交大</td><td>「鐘緊接在雨滴後面。」</td><td>第一個是什麼？</td></tr>
+<tr><td>陽明</td><td>「葉子比雨滴更早出現。」</td><td>第二個是什麼？</td></tr>
+<tr><td>台南</td><td>「太陽在鐘之後出現。」</td><td>第四個是什麼？</td></tr>
+</table>
+<p>唯一解是 <b>葉 → 雨滴 → 鐘 → 太陽</b>（已驗算唯一）。每台 iPad 有一個可以拖曳排序的草稿區，方便邊講邊排。</p>
+
+<h3>結局｜三校區同時解鎖</h3>
+<p>三人都答對後，投影和三台 iPad 同時出現 4 秒的「解鎖窗口」。三人喊「三、二、一」各按一次。少一個人就顯示哪個校區沒按到，重開窗口，前面進度都保留。</p>
+
+<h3>卡關提示</h3>
+<ul>
+<li>某個校區 20 秒沒有進展：提示該對誰做什麼，例如「陽明，請把你缺的針腳數喊給交大」。</li>
+<li>40 秒：直接標出該看的兩個選項。</li>
+<li>60 秒：給一句可以照念的話，但仍要兩人親手完成。</li>
+<li>資安中心（組員）可以隨時手動送提示。</li>
+</ul>
+
+<h2>5. IoTtalk 架構</h2>
+<table>
+<tr><th>裝置</th><th>跑在哪</th><th>主要 IDF（送出）</th><th>主要 ODF（接收）</th></tr>
+<tr><td>CampusA / B / C</td><td>3 台 iPad 的網頁（同一份程式，<code>?room=A/B/C</code>）</td><td>Action-I：[局號, 動作編號, 動作種類, 參數]（送晶片、送訊號、確認接通、答題）<br>Unlock-I：[局號, 窗口編號, 有沒有按]</td><td>View-O：自己畫面該顯示的狀態</td></tr>
+<tr><td>CampusCore</td><td>筆電上的 pygame（投影）</td><td>Rule-I：每個校區目前的正確答案和可做的動作<br>Window-I：解鎖窗口</td><td>Result-O：每個動作的判定結果<br>Gate-O：解鎖成功與否</td></tr>
+<tr><td>SecurityCenter</td><td>HoloLens 2（組員戴）</td><td>Start-I：開始遊戲<br>Hint-I：送提示給某校區</td><td>Status-O：三校區進度</td></tr>
+</table>
+
+<pre>
+[iPad 交大] Action-I ─┐
+[pygame] Rule-I(交大) ─┴→ join：交大的動作對不對 → [pygame] Result-O → 更新地圖、轉送給陽明的 iPad
+
+（陽明、台南各一條，用同一份 join 程式）
+
+[iPad ×3] Unlock-I ──┐
+[pygame] Window-I ───┴→ join：三人是否都在同一個窗口按下 → [pygame] Gate-O → 逃脫成功
+
+[HL2] Start-I / Hint-I → [pygame]、各 iPad
+</pre>
+<ul>
+<li><b>join 負責判斷「這一次動作」對不對</b>，不存任何狀態（課程的 join 不能 import、看不到額外變數）。</li>
+<li><b>pygame 保存整局狀態</b>：進度、計時、分數。iPad 只負責顯示和送出玩家的動作。</li>
+<li><b>防重複</b>：每個訊息都帶「局號 + 動作編號」，收到舊的或重複的就忽略。iPad 重新整理後向 pygame 要一次目前狀態。</li>
+<li><b>報告時的證明</b>：在 GUI 裡剪斷「交大 → 陽明」那條結果線，陽明的訊號就不會動。</li>
+</ul>
+
+<h2>6. HoloLens 2 怎麼做（組員戴）</h2>
+<table>
+<tr><th>做法</th><th>內容</th><th>難度</th></tr>
+<tr><td>① HL2 內建 Edge 開網頁</td><td>網頁版控制台（JS DA，跟 iPad 同一套技術），浮在眼前，用手指點按鈕</td><td>低，幾乎不用額外開發</td></tr>
+<tr><td>② WebXR 3D 網頁</td><td>同樣是網頁，但變成立體全息：三校區模型浮在空中，點校區送提示</td><td>中，HL2 上的 WebXR 支援度要先實測</td></tr>
+<tr><td>③ Unity app</td><td>最完整的全息介面（MRTK3），C# 直接呼叫 IoTtalk HTTP API</td><td>高，要裝 Unity 和 Visual Studio 並部署到 HL2</td></tr>
+</table>
+<p>建議先用 ①，確定能動；有時間再升級到 ② 或 ③。HL2 的畫面可以即時投影，讓台下看到資安中心的視角（延遲約 1–2 秒）。</p>
+
+<h2>7. 分工（4 人）與開發順序</h2>
+<table>
+<tr><th>組員</th><th>主責</th><th>估計</th></tr>
+<tr><td>甲</td><td>IoTtalk：Device Model、GUI 接線、join function；兩台、三台的原型測試</td><td>2–2.5 人日</td></tr>
+<tr><td>乙</td><td>iPad 網頁：三個校區的畫面、觸控、斷線重連</td><td>2.5–3 人日</td></tr>
+<tr><td>丙</td><td>pygame：校園地圖、計時、狀態保存、動畫音效、重新開局</td><td>2.5–3 人日</td></tr>
+<tr><td>丁</td><td>謎題卡、提示文字、HL2 資安中心、主持與彩排</td><td>2–2.5 人日</td></tr>
+</table>
+<p class="muted">程式部分 Claude 可以先寫好初版，組員負責測試、調整、美術和彩排。</p>
+<ol>
+<li><b>技術驗證（先做，最大的未知）：</b>兩台 iPad 加一台筆電，打通「交大按左下 → 陽明螢幕亮左下」。確認 iPad Safari 能連課程伺服器、join 能處理多欄位資料。</li>
+<li><b>紙上試玩：</b>把三關印成紙卡，找 3 個沒參與的人玩一次，看他們會不會開口、在哪裡卡住。</li>
+<li><b>做完一個校區，再複製成三個；</b>接上 pygame 和結局 join。</li>
+<li><b>整合提示、重新整理恢復、一鍵重開局。</b></li>
+<li><b>盲測兩組陌生人，</b>在教室噪音和真實站位下彩排；最後加 HL2 資安中心。</li>
+</ol>
+
+<h2>8. 現場風險與對策</h2>
+<table>
+<tr><th>風險</th><th>對策</th></tr>
+<tr><td>三人同時講話，聽不出在叫誰</td><td>規定句首先叫校區名；桌上放大字牌</td></tr>
+<tr><td>有人亂點或在旁邊等</td><td>接通要由觀測者確認；每個校區都有自己的日誌和答題</td></tr>
+<tr><td>iPad 休眠或重新整理</td><td>關閉自動鎖定、接電、加入主畫面全螢幕、開引導使用模式；重新整理自動恢復進度</td></tr>
+<tr><td>教室 Wi-Fi 不穩或伺服器掛掉</td><td>短斷線顯示「重新連線中」並保留進度；事先錄好一段真實實跑影片當備案</td></tr>
+<tr><td>卡關或超時</td><td>分段自動提示；資安中心手動送提示；7 分鐘直接給照念的句子</td></tr>
+</table>
+
+<h2>9. 待討論</h2>
+<ul>
+<li>報告總時間多長？（如果是 10 分鐘：1 分鐘選人、6 分鐘遊戲、2 分鐘講 GUI、1 分鐘緩衝）</li>
+<li>三台 iPad 誰帶？demo 當天的網路環境？HL2 由哪位組員戴、負責？</li>
+<li>謎題內容要不要再加入更多陽明交大梗（例如校區特色、梅竹賽）？</li>
+
+</ul>
+
+</body>
+</html>

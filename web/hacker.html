@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>台下駭客</title>
+<style>
+:root{--a:#4285f4;--b:#34a853;--c:#fb8c00;--bg:#14070a;--ink:#fbeff1;--dim:#c79aa2;--red:#ff4d5e}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent;user-select:none;-webkit-user-select:none}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font:16px/1.4 "PingFang TC","Microsoft JhengHei","Noto Sans TC",sans-serif;touch-action:manipulation}
+header{padding:12px 16px 6px;display:flex;align-items:baseline;gap:10px}
+header b{font-size:26px;color:var(--red)}
+header span{margin-left:auto;color:var(--dim);font-variant-numeric:tabular-nums}
+#status{margin:0 16px;padding:10px 12px;border-radius:10px;background:#2a0e13;font-size:17px;min-height:46px}
+#status.go{background:var(--red);color:#fff;font-weight:800}
+#status.warn{background:#ffb300;color:#000;font-weight:800}
+.energy{margin:14px 16px 4px;height:22px;border-radius:11px;background:#3a161d;overflow:hidden}
+.energy i{display:block;height:100%;width:0;background:linear-gradient(90deg,#ff7a45,#ff2e4d);transition:width .2s}
+.meta{margin:0 16px;display:flex;justify-content:space-between;color:var(--dim);font-size:14px}
+.next{margin:12px 16px 0;font-size:18px}
+.next b{color:#ffcf5a}
+.targets{display:grid;grid-template-rows:repeat(3,1fr);gap:12px;padding:14px 16px;height:min(56vh,430px)}
+.t{border:none;border-radius:16px;color:#fff;font:inherit;font-size:28px;font-weight:900;position:relative;display:flex;align-items:center;justify-content:center;gap:12px}
+.t:active{transform:scale(.97);filter:brightness(1.25)}
+.t[data-t=A]{background:var(--a)}.t[data-t=B]{background:var(--b)}.t[data-t=C]{background:var(--c)}
+.t.mine{outline:5px solid #fff;outline-offset:-5px}
+.t.off{opacity:.3}
+.t small{position:absolute;right:14px;bottom:8px;font-size:14px;font-weight:600;opacity:.9}
+.t em{position:absolute;left:14px;top:8px;font-size:13px;font-style:normal;font-weight:600}
+#last{margin:0 16px 16px;color:var(--dim);font-size:15px;min-height:22px}
+#pop{position:fixed;left:50%;top:40%;transform:translate(-50%,-50%);font-size:40px;font-weight:900;color:#fff;text-shadow:0 0 20px #000;pointer-events:none;opacity:0;transition:opacity .3s}
+</style>
+</head>
+<body>
+<header><b>你是駭客</b><span id="clock">--:--</span></header>
+<div id="status">連線中…</div>
+<div class="energy"><i id="bar"></i></div>
+<div class="meta"><span id="eText">全班能量</span><span id="players"></span></div>
+<div class="next">下一招：<b id="kind">—</b>　點校區＝投票＋集氣</div>
+<div class="targets">
+  <button class="t" data-t="A">交大<em></em><small></small></button>
+  <button class="t" data-t="B">陽明<em></em><small></small></button>
+  <button class="t" data-t="C">台南<em></em><small></small></button>
+</div>
+<div id="last"></div>
+<div id="pop"></div>
+<script>
+const $ = id => document.getElementById(id);
+const NAME = {A: "交大", B: "陽明", C: "台南"};
+let cid = localStorage.getItem("hack_cid");
+if (!cid) { cid = Math.random().toString(36).slice(2, 12); localStorage.setItem("hack_cid", cid); }
+let S = null, myTarget = null, unsent = 0, lastPost = 0, lastPop = null;
+
+// 點擊先存在手機上，每 2 秒才送一批（省 tunnel 請求數）
+document.querySelectorAll(".t").forEach(b => b.addEventListener("pointerdown", e => {
+  e.preventDefault();
+  if (!S || S.phase !== "play" || b.classList.contains("off")) return;
+  myTarget = b.dataset.t; unsent += 1; render();
+}));
+
+async function sync() {
+  try {
+    let r;
+    if (unsent > 0 || (myTarget && S && S.phase === "play" && S.my !== myTarget)) {   // 只有遊戲中才補送投票
+      const n = unsent; unsent = 0;
+      r = await fetch("/hub/tap", {method: "POST", headers: {"Content-Type": "application/json"},
+                                   body: JSON.stringify({cid, target: myTarget, n})});
+    } else {
+      r = await fetch("/hub/state?cid=" + cid, {cache: "no-store"});
+    }
+    S = await r.json();
+    if (S.my) myTarget = S.my;
+    render();
+  } catch (e) { $("status").textContent = "連線中…"; $("status").className = ""; }
+  setTimeout(sync, unsent > 0 ? 2000 : 2500);
+}
+
+function pop(text) {
+  $("pop").textContent = text; $("pop").style.opacity = 1;
+  setTimeout(() => $("pop").style.opacity = 0, 1600);
+}
+
+function render() {
+  if (!S) return;
+  const m = Math.floor(S.left / 60), s = S.left % 60;
+  $("clock").textContent = S.phase === "play" || S.phase === "unlock" ? `剩 ${m}:${String(s).padStart(2, "0")}` : "";
+  const st = $("status");
+  st.className = "";
+  if (S.phase === "lobby") st.textContent = "等主持人開始…先選好你要整哪個校區";
+  else if (S.phase === "unlock") st.textContent = "他們在最後解鎖！攻擊暫停，只能祈禱時間跑完";
+  else if (S.phase === "win") st.textContent = `台上逃脫成功…你們打中 ${Object.values(S.hits).reduce((a, b) => a + b, 0)} 次`;
+  else if (S.phase === "lose") { st.textContent = "時間到！駭客獲勝！"; st.className = "go"; }
+  else if (S.warn) { st.textContent = `鎖定${NAME[S.warn.target]}！${S.warn.name}，${Math.ceil(S.warn.left)} 秒後打中…`; st.className = "warn"; }
+  else if (S.left_attacks <= 0) st.textContent = "攻擊次數用完了，看他們掙扎吧";
+  else if (!S.can) st.textContent = `冷卻中，${S.cd} 秒後可以攻擊（可以先集氣）`;
+  else { st.textContent = "可以攻擊了！狂點！"; st.className = "go"; }
+
+  const est = Math.min(S.need, S.energy + unsent);
+  $("bar").style.width = (100 * est / S.need) + "%";
+  $("eText").textContent = `全班能量 ${est} / ${S.need}`;
+  $("players").textContent = `${S.players} 位駭客在線`;
+  $("kind").textContent = S.kind_name;
+  const votes = S.votes || {};
+  document.querySelectorAll(".t").forEach((b, i) => {
+    const t = b.dataset.t, ok = (S.eligible >> i) & 1;
+    b.classList.toggle("off", !ok && S.phase === "play");
+    b.classList.toggle("mine", myTarget === t);
+    b.querySelector("small").textContent = `${votes[t] || 0} 票`;
+    b.querySelector("em").textContent = !ok && S.phase === "play" ? "休息中" : (S.attacks[t] ? "中招中！" : "");
+  });
+  const L = S.last;
+  if (L) {
+    $("last").textContent = L.res === 1 ? `上一招：打中${NAME[L.target]}「${L.name}」（${L.ago} 秒前）`
+                                        : `上一招：對${NAME[L.target]}的「${L.name}」被防火牆擋下（${L.ago} 秒前）`;
+    if (L.hseq !== lastPop && L.ago < 4) { lastPop = L.hseq; pop(L.res === 1 ? "打中了！" : "被擋下了…"); }
+  } else $("last").textContent = "";
+}
+sync();
+</script>
+</body>
+</html>
